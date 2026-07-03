@@ -5,6 +5,7 @@ import type { CatalogItem } from '../../data/types';
 import { CATALOG } from '../../data/catalog';
 import {
   buildShortcutIndex,
+  buildShortcutBundle,
   SHORTCUT_INDEX,
   ALL_HITS,
   MODS_USED,
@@ -73,6 +74,50 @@ describe('buildShortcutIndex', () => {
   it('exports a prebuilt index over CATALOG', () => {
     const key = pickCtrlLetterKey(SHORTCUT_INDEX);
     expect((SHORTCUT_INDEX[key] ?? []).length).toBeGreaterThan(0);
+  });
+
+  it('never indexes a chord onto a non-physical (garbled) key', () => {
+    // Descriptive names like "Ctrl+R (Reverse History Search)" used to land on
+    // bogus keys ("r (reverse history search)"). Every indexed key must be a
+    // real key code (letters, escape, arrows, brackets…), never contain spaces.
+    const index = buildShortcutIndex(CATALOG, 'mac');
+    for (const key of Object.keys(index)) {
+      expect(key).not.toMatch(/[ ()]/);
+    }
+  });
+
+  it('maps a descriptively-named shortcut via its syntax fallback', () => {
+    // "Open conversation in editor" has no chord in its name — the key is in
+    // syntax ("v (requires fullscreen rendering)").
+    const index = buildShortcutIndex(CATALOG, 'win');
+    const vHits = index['v'] ?? [];
+    expect(vHits.some((h) => /open conversation/i.test(h.item.name))).toBe(true);
+  });
+});
+
+describe('platform-aware Command (⌘) mapping', () => {
+  it('uses ⌘ (meta) on mac for the IDE bindings, so Command is used', () => {
+    const mac = buildShortcutBundle(CATALOG, 'mac');
+    expect(mac.modsUsed.has('meta')).toBe(true);
+    const metaHits = mac.hitsForModifier('meta');
+    expect(metaHits.length).toBeGreaterThan(0);
+    // The Cmd bindings are the VS Code focus/tab toggles on the Esc key.
+    expect(metaHits.every((h) => h.chord.key === 'escape')).toBe(true);
+    expect(metaHits.some((h) => /focus toggle/i.test(h.item.name))).toBe(true);
+  });
+
+  it('uses Ctrl (not the Win/Super key) on Windows and Linux for those bindings', () => {
+    for (const platform of ['win', 'linux'] as const) {
+      const b = buildShortcutBundle(CATALOG, platform);
+      expect(b.modsUsed.has('meta')).toBe(false);
+      // The same IDE binding lands on Esc with Ctrl on win/linux.
+      const escHits = b.index['escape'] ?? [];
+      expect(
+        escHits.some(
+          (h) => h.chord.mods.includes('ctrl') && /focus toggle/i.test(h.item.name),
+        ),
+      ).toBe(true);
+    }
   });
 });
 

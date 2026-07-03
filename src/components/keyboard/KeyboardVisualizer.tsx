@@ -1,34 +1,29 @@
 // src/components/keyboard/KeyboardVisualizer.tsx
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Platform } from '../../data/types';
+import { CATALOG } from '../../data/catalog';
 import { chordFromEvent, chordEquals, displayChord } from '../../lib/keys';
 import { useApp } from '../shell/AppContext';
 import { LAYOUT, ALL_KEYS, type KeyDef } from './layout';
 import {
-  SHORTCUT_INDEX,
-  ALL_HITS,
-  MODS_USED,
-  hitsForModifier,
-  hitsForKeyCode,
+  buildShortcutBundle,
+  type ShortcutBundle,
   type ShortcutHit,
 } from './shortcutIndex';
 import { Key, type KeyState } from './Key';
 import { PlatformToggle } from './PlatformToggle';
 
-/** All chords known across the catalog (for keydown matching). */
-const KNOWN_CHORDS = ALL_HITS.map((h) => h.chord);
-
 /** Is this non-spacer key "active" (has at least one shortcut)? */
-function isActive(def: KeyDef): boolean {
+function isActive(def: KeyDef, bundle: ShortcutBundle): boolean {
   if (def.spacer) return false;
-  if (def.mod) return MODS_USED.has(def.mod);
-  return (SHORTCUT_INDEX[def.code]?.length ?? 0) > 0;
+  if (def.mod) return bundle.modsUsed.has(def.mod);
+  return (bundle.index[def.code]?.length ?? 0) > 0;
 }
 
 /** Hits for the currently selected key. */
-function selectionHits(selected: KeyDef): ShortcutHit[] {
-  if (selected.mod) return hitsForModifier(selected.mod);
-  return hitsForKeyCode(selected.code);
+function selectionHits(selected: KeyDef, bundle: ShortcutBundle): ShortcutHit[] {
+  if (selected.mod) return bundle.hitsForModifier(selected.mod);
+  return bundle.hitsForKeyCode(selected.code);
 }
 
 /** Build the set of partner key ids for a given selected key + its hits. */
@@ -94,6 +89,10 @@ export function KeyboardVisualizer(): JSX.Element {
   const { platform } = useApp();
   const [selected, setSelected] = useState<KeyDef | null>(null);
 
+  // Chord mapping is platform-specific: on mac the IDE bindings resolve to ⌘
+  // (Cmd+Esc), on Windows/Linux to Ctrl. Rebuild the whole bundle per platform.
+  const bundle = useMemo(() => buildShortcutBundle(CATALOG, platform), [platform]);
+
   const handleSelect = useCallback(
     (def: KeyDef) => {
       setSelected((prev) => (prev?.id === def.id ? null : def));
@@ -103,9 +102,10 @@ export function KeyboardVisualizer(): JSX.Element {
 
   // Live keydown: press a real chord → select the matching physical key.
   useEffect(() => {
+    const knownChords = bundle.allHits.map((h) => h.chord);
     function onKeyDown(e: KeyboardEvent) {
       const chord = chordFromEvent(e);
-      const known = KNOWN_CHORDS.some((c) => chordEquals(c, chord));
+      const known = knownChords.some((c) => chordEquals(c, chord));
       if (known) {
         e.preventDefault();
         // Find a physical key whose code matches the main key of the chord.
@@ -115,20 +115,20 @@ export function KeyboardVisualizer(): JSX.Element {
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [bundle]);
 
   // Compute selection hits + partner ids whenever selected changes.
   const { selectedHits, partnerIds } = useMemo(() => {
     if (!selected) return { selectedHits: [], partnerIds: new Set<string>() };
-    const hits = dedupeHits(selectionHits(selected));
+    const hits = dedupeHits(selectionHits(selected, bundle));
     return { selectedHits: hits, partnerIds: buildPartnerIds(selected, hits) };
-  }, [selected]);
+  }, [selected, bundle]);
 
   function renderKeyRow(row: KeyDef[], rowKey: string | number): JSX.Element {
     return (
       <div key={rowKey} className="flex gap-1">
         {row.map((def) => {
-          const active = isActive(def);
+          const active = isActive(def, bundle);
           const state = keyState(def, selected, partnerIds, active);
           const label = resolveLabel(def, platform);
           return (
@@ -164,7 +164,7 @@ export function KeyboardVisualizer(): JSX.Element {
             {/* System row */}
             <div className="flex gap-1">
               {LAYOUT.system.map((def) => {
-                const active = isActive(def);
+                const active = isActive(def, bundle);
                 const state = keyState(def, selected, partnerIds, active);
                 const label = resolveLabel(def, platform);
                 return (

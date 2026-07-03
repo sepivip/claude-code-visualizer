@@ -3,6 +3,7 @@ import { describe, it, expect } from 'vitest';
 import {
   parseChord,
   parseChords,
+  platformVariant,
   chordFromEvent,
   chordEquals,
   displayChord,
@@ -69,6 +70,64 @@ describe('parseChord', () => {
     expect(parseChord('Ctrl+X Ctrl+K (chord)')).toBeNull();
     // Genuine single chords still parse (incl. multi-modifier ones).
     expect(parseChord('Ctrl+Shift+P')?.key).toBe('p');
+  });
+
+  it('strips a trailing parenthetical description from a labelled chord', () => {
+    // "Ctrl+R (Reverse History Search)" previously mis-parsed the description
+    // as the key ("r (reverse history search)"), so Ctrl+R never lit the R key.
+    expect(parseChord('Ctrl+R (Reverse History Search)')).toEqual({
+      mods: ['ctrl'],
+      key: 'r',
+      raw: 'Ctrl+R',
+    });
+    expect(parseChord('Esc (single press)')).toEqual({
+      mods: [],
+      key: 'escape',
+      raw: 'Esc',
+    });
+    expect(parseChord('Space (voice input)')?.key).toBe('space');
+    expect(parseChord('Option+P (macOS)')).toEqual({
+      mods: ['alt'],
+      key: 'p',
+      raw: 'Option+P',
+    });
+  });
+
+  it('keeps only the first word of a multi-word key token', () => {
+    // "Down arrows" → the key is Down; "arrows" is prose.
+    expect(parseChord('Down arrows')?.key).toBe('arrowdown');
+  });
+
+  it('aliases arrow-key words to arrow codes', () => {
+    expect(parseChord('Up')?.key).toBe('arrowup');
+    expect(parseChord('Down')?.key).toBe('arrowdown');
+    expect(parseChord('Left')?.key).toBe('arrowleft');
+    expect(parseChord('Right')?.key).toBe('arrowright');
+  });
+});
+
+describe('platformVariant', () => {
+  it('picks the mac side of a platform-split binding', () => {
+    expect(
+      platformVariant('Cmd+Esc (Mac) or Ctrl+Esc (Windows/Linux)', 'mac'),
+    ).toBe('Cmd+Esc');
+  });
+
+  it('picks the pc side for windows and linux', () => {
+    const s = 'Cmd+Shift+Esc (Mac) or Ctrl+Shift+Esc (Windows/Linux)';
+    expect(platformVariant(s, 'win')).toBe('Ctrl+Shift+Esc');
+    expect(platformVariant(s, 'linux')).toBe('Ctrl+Shift+Esc');
+  });
+
+  it('handles the "/" separator and macOS spelling', () => {
+    const s = 'Option+P (macOS) / Alt+P (Windows/Linux)';
+    expect(platformVariant(s, 'mac')).toBe('Option+P');
+    expect(platformVariant(s, 'win')).toBe('Alt+P');
+  });
+
+  it('returns null when the text is not platform-split', () => {
+    expect(platformVariant('Ctrl+R', 'mac')).toBeNull();
+    expect(platformVariant('Ctrl+V / Alt+V', 'win')).toBeNull();
   });
 });
 
